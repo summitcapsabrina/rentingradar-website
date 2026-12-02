@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: deploy-production
@@ -26,20 +27,32 @@ jobs:
         with:
           node-version: 22
 
-      - name: Deploy website to Firebase Hosting
+      - name: Check Workload Identity Federation variables
         env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
         run: |
           set -euo pipefail
-          if [ -z "${FIREBASE_SERVICE_ACCOUNT}" ]; then
-            echo "::error::FIREBASE_SERVICE_ACCOUNT secret is missing or empty. Add the Firebase service account JSON as a repository secret before deploying."
+          missing=0
+          if [ -z "${GCP_WORKLOAD_IDENTITY_PROVIDER}" ]; then
+            echo "::error::Repository variable GCP_WORKLOAD_IDENTITY_PROVIDER is missing or empty. Set it to the full Workload Identity Provider resource name before deploying."
+            missing=1
+          fi
+          if [ -z "${GCP_SERVICE_ACCOUNT}" ]; then
+            echo "::error::Repository variable GCP_SERVICE_ACCOUNT is missing or empty. Set it to the deploy service account email before deploying."
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-          umask 077
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          npx firebase-tools@latest deploy --only hosting:website --project rentingradar --non-interactive
 
-      - name: Remove service account credentials
-        if: always()
-        run: rm -f "$RUNNER_TEMP/sa.json"
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Deploy website to Firebase Hosting
+        run: |
+          set -euo pipefail
+          npx firebase-tools@latest deploy --only hosting:website --project rentingradar --non-interactive
